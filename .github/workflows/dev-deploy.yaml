@@ -1,0 +1,112 @@
+name: Deploy Dev
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+
+concurrency:
+  group: dev-deploy
+  cancel-in-progress: false
+
+env:
+  tofu_version: '1.10.6'
+  AWS_REGION: 
+  ENVIRONMENT: dev
+
+jobs:
+  plan:
+    name: Plan Dev
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 #v5.0.0
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@000eeb8522f0572907c393e8151076c205fdba1b #v1.0.6
+        with:
+          tofu_version: 
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 #v5.1.0
+        with:
+          role-to-assume: 
+          aws-region: 
+
+      - name: OpenTofu Init
+        run: tofu init -input=false -backend-config="profile="
+        working-directory: ./envs/dev
+
+      - name: Terraform Format
+        run: tofu fmt -check
+        working-directory: ./envs/dev
+
+      - name: OpenTofu Validate
+        run: tofu validate
+        working-directory: ./envs/dev
+
+      - name: OpenTofu Plan
+        run: |
+          tofu plan -input=false -var="aws_profile=" -out=tfplan-.tfplan
+          tofu show -json tfplan-.tfplan > tfplan-.tfplan.json
+        working-directory: ./envs/dev
+
+      - name: Upload plan file
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 #v5.0.0
+        with:
+          name: tfplan-dev-
+          path: ./envs/dev/tfplan-.tfplan
+          retention-days: 5
+
+      - name: Comment Plan Changes
+        if: github.event_name == 'pull_request'
+        uses: liatrio/terraform-change-pr-commenter@0050454ca62e2839dc35022bfbd474a139c2c65d #v1.14.0
+        with:
+          json-file: ./envs/dev/tfplan-.tfplan.json
+          comment-header: "Terraform Plan for dev"
+          expand-comment: 'true'
+
+  apply:
+    name: Apply Dev
+    needs: plan
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 #v5.0.0
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@000eeb8522f0572907c393e8151076c205fdba1b #v1.0.6
+        with:
+          tofu_version: 
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 #v5.1.0
+        with:
+          role-to-assume: 
+          aws-region: 
+
+      - name: OpenTofu Init
+        run: tofu init -input=false -backend-config="profile="
+        working-directory: ./envs/dev
+
+      - name: Download plan file
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 #v6.0.0
+        with:
+          name: tfplan-dev-
+          path: ./envs/dev
+
+      - name: OpenTofu Apply
+        run: tofu apply -input=false tfplan-.tfplan
+        working-directory: ./envs/dev
